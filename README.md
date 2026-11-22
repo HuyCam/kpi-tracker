@@ -1,22 +1,115 @@
 # Weekly KPIs
 
-A personal, single-user KPI tracker for the Nov 2026 – Feb 2027 plan:
+## Project context
 
-| KPI | Weekly target | 12 weeks (80%) | 16 weeks (80%) |
+### Purpose
+
+This is a personal tracker for Huy's weekly life KPIs from **November 2026 to February 2027**. The goal is to build consistent habits for career growth, physical health, and English fluency.
+
+| KPI | Weekly target | 12-week total (80%) | 16-week total (80%) |
 | --- | --- | --- | --- |
-| LeetCode | 7 problems | 84 (68) | 112 (90) |
-| Workout | 3 hours | 36 (29) | 48 (39) |
-| English speaking | 5 sessions | 60 (48) | 80 (64) |
+| LeetCode | 7 problems (solved and understood) | 84 (68) | 112 (90) |
+| Workout | 3 hours (badminton, strength, or other intentional exercise) | 36 h (29 h) | 48 h (39 h) |
+| English speaking | 5 sessions (at least 15 min of active speaking each) | 60 (48) | 80 (64) |
 
-**Stack:** Next.js 16 (App Router, TypeScript) · Supabase (Postgres + Auth + Row Level Security) · plain CSS · deployed on Vercel · installable as a PWA.
+- **Consistency benchmark.** Aim for at least **80%** of each target across the period rather than perfection every week. The 80% totals are rounded up to whole units. The streak counts consecutive weeks where every KPI reaches at least 80% of its weekly target.
+- **Sunday review (10–15 min).** Each week gets four reflection questions, saved with that week:
+  1. Did I meet my weekly targets?
+  2. What helped me stay consistent, and what got in the way?
+  3. Am I moving closer to my goals? What evidence shows that?
+  4. What one adjustment will I make next week?
+- **Principle:** Reflect → Learn → Adjust → Improve.
 
-**Pages**
+### Single-user design
 
-- **Dashboard** (`/`): this week's progress rings with quick-log buttons, period progress against the 12- and 16-week targets with 80% pace markers, a weekly trend chart per KPI, the streak (consecutive weeks with every KPI at 80% or more), and this week's Sunday review.
-- **Log** (`/log`): set the exact totals for any week.
-- **Review** (`/review`): the four Sunday reflection questions, saved per week.
-- **History** (`/history`): every past week with its numbers and reflection.
-- **Login** (`/login`): password only. Every other route requires you to be signed in.
+There is exactly one account: the owner. Public sign-up is turned off in Supabase, there is no sign-up screen, and the login page asks only for a password. Every row in the database carries a `user_id`, and Row Level Security limits each table to `user_id = auth.uid()`. The schema would support more users, but the app is built and secured for one.
+
+### Architecture
+
+- **Next.js 16 (App Router, TypeScript) on Vercel.** Pages are Server Components that read data for each request. Writes go through Server Actions. `proxy.ts` is the auth gate. The UI is plain CSS ported from the approved mockup (Inter, light/dark theme, mobile bottom nav).
+- **Supabase.** Postgres stores the data, Supabase Auth handles email and password sign-in, and Row Level Security guards every table. The browser and server use the public anon/publishable key. Access is enforced by your session plus RLS, not by keeping the key secret. There is no custom backend server.
+- **PWA.** `app/manifest.ts` serves the web app manifest, there are icons for iOS and Android, and `public/sw.js` is a minimal service worker. It makes the app installable to the Home Screen and shows an offline page when there's no connection. It never caches data.
+
+### Request and data flow
+
+```mermaid
+flowchart LR
+  subgraph Phone_or_Browser["Phone / browser (PWA)"]
+    UI["Pages + client components<br/>(rings, +1 buttons, forms)"]
+    SW["sw.js<br/>(static cache, offline page)"]
+  end
+
+  subgraph Vercel["Vercel (Next.js 16)"]
+    PX["proxy.ts<br/>updateSession()"]
+    RSC["Server Components<br/>/, /log, /review, /history"]
+    SA["Server Actions<br/>logKpi, saveWeek, saveReview,<br/>signIn, signOut"]
+  end
+
+  subgraph Supabase
+    AUTH["Supabase Auth<br/>(email + password)"]
+    DB[("Postgres + RLS<br/>kpis, weekly_entries, daily_logs")]
+    RPC["log_kpi() function<br/>(security invoker)"]
+  end
+
+  UI -- "every request" --> PX
+  PX -- "getClaims() refreshes the session cookie" --> AUTH
+  PX -- "no session: redirect" --> LOGIN["/login"]
+  PX -- "signed in" --> RSC
+  RSC -- "loadAppData(): select own rows" --> DB
+  UI -- "form submit / +1 tap" --> SA
+  SA -- "signInWithPassword(OWNER_EMAIL, password)" --> AUTH
+  SA -- "upsert weekly_entries" --> DB
+  SA -- "rpc('log_kpi')" --> RPC
+  RPC --> DB
+  SA -- "revalidatePath('/')" --> RSC
+  SW -. "caches /_next/static, /icons, /fonts only" .- UI
+```
+
+### Key decisions
+
+- **Password-only login.** The account email lives in `NEXT_PUBLIC_OWNER_EMAIL`. The `signIn` server action calls `signInWithPassword` with that email and the typed password, so the user types only a password. Supabase still verifies it, and RLS still applies. Use a new password just for this app.
+- **`proxy.ts`, not `middleware.ts`.** Next.js 16 renamed the middleware convention to `proxy`. It refreshes the Supabase session on every request, redirects signed-out visitors to `/login?next=…`, and sends signed-in visitors away from `/login`. The PWA files (manifest, `sw.js`, icons, fonts, `offline.html`) are excluded so they load before sign-in.
+- **Time zone env (`NEXT_PUBLIC_TIME_ZONE`).** Vercel runs in UTC, so "which week is today" would otherwise roll over on Saturday evening in Chicago. Dates are handled as plain `YYYY-MM-DD` days at UTC midnight, so daylight-saving changes don't shift them. Weeks start on Sunday.
+- **Why a `log_kpi()` RPC for the +1 buttons.** One database call creates the week row if needed and adds the amount atomically, so double-taps or two devices can't overwrite each other the way read-then-write would. It never goes below 0 and records every tap in `daily_logs`. It runs as the caller (`security invoker`), so RLS still applies, and only signed-in users can execute it.
+- **Defaults when not seeded.** If the `kpis` table is empty, the app uses built-in defaults (7 / 3 / 5) and shows a banner, so it never breaks.
+- **Configurable period.** `NEXT_PUBLIC_PERIOD_START` (default `2026-11-08`) is snapped to a Sunday. The 12- and 16-week targets come from the weekly targets.
+
+### Environment variables
+
+| Variable | Required | Default | Purpose |
+| --- | --- | --- | --- |
+| `NEXT_PUBLIC_SUPABASE_URL` | yes | none | Supabase project URL |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | yes | none | Public anon or publishable key (never the service_role or secret key) |
+| `NEXT_PUBLIC_OWNER_EMAIL` | yes | none | Email of the single Supabase user; the login screen fills it in |
+| `NEXT_PUBLIC_PERIOD_START` | no | `2026-11-08` | First Sunday of the 16-week period (`YYYY-MM-DD`) |
+| `NEXT_PUBLIC_TIME_ZONE` | no | `America/Chicago` | IANA zone used to decide the current week |
+
+All of these are `NEXT_PUBLIC_*`, so they're baked in at build time. Redeploy on Vercel after changing them. Real values go in `.env.local`, which is git-ignored. `.env.example` is the template.
+
+### Pages
+
+- **Dashboard** (`/`): this week's progress rings with quick-log buttons, period progress against the 12- and 16-week targets with 80% pace markers, a weekly trend chart per KPI with the streak, and this week's Sunday review.
+- **Log** (`/log?week=YYYY-MM-DD`): set the exact totals for any week.
+- **Review** (`/review?week=YYYY-MM-DD`): the four reflection questions, saved per week.
+- **History** (`/history`): every week with its numbers, a status summary, and the reflection.
+- **Login** (`/login`): password only.
+
+See [CLASS_MAP.md](CLASS_MAP.md) for a file-by-file map of the code, the database schema, and the core types.
+
+### Status and roadmap
+
+**Done**
+- [x] Next.js 16 app with the approved design ported: light/dark theme, desktop top nav, and mobile bottom nav
+- [x] Supabase schema with RLS, the `log_kpi()` RPC, and a seed script (tested on a local Postgres)
+- [x] Password-only login, the route guard, and sign-out
+- [x] Dashboard, Log, Review, and History pages
+- [x] PWA manifest, icons, service worker, and offline page
+- [x] `npm run build`, `lint`, and `typecheck` all pass
+
+**Next**
+- [ ] Test sign-in and logging against the real Supabase project
+- [ ] Deploy to Vercel (import the repo, set the env vars) and install on the phone
+- [ ] Push reminders ("Log today's workout", "Sunday review time"). See `TODO(push)` in `public/sw.js`.
 
 ---
 
@@ -125,10 +218,6 @@ It opens full screen with its own icon. Your session is remembered, so you won't
 - **Quick log.** The +1 buttons call the `log_kpi()` Postgres function, which adds to this week's total atomically and records the tap in `daily_logs`.
 - **Streak.** Consecutive weeks, counting back from now, where every KPI hit at least 80% of its weekly target. The current week adds to the streak once it qualifies, but an unfinished week never breaks it.
 - **PWA.** `app/manifest.ts` serves the web app manifest, and `public/sw.js` is a small service worker. It caches icons, fonts, and build assets, always fetches pages live, and shows `offline.html` when there's no connection. Supabase data is never cached. Icons are made by `scripts/generate-icons.mjs` from `scripts/icon.svg`.
-
-## Roadmap / TODO
-
-- **Push reminders** ("Log today's workout", "Sunday review time"). See the `TODO(push)` note in `public/sw.js`. This needs VAPID keys, a `push_subscriptions` table, push handlers in the service worker, and a scheduled sender (Supabase Edge Function cron or Vercel Cron). On iPhone it needs iOS 16.4+ and the app installed to the Home Screen.
 
 ## Project layout
 
