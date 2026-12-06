@@ -3,11 +3,10 @@
 import { useActionState, useEffect } from "react";
 import { saveReview, type ActionResult } from "@/app/actions";
 import { TIME_ZONE } from "@/lib/config";
-import type { WeeklyEntry } from "@/lib/entries";
-import { REVIEW_QUESTIONS } from "@/lib/review";
+import { REVIEW_QUESTIONS, type WeeklyReview } from "@/lib/review";
 import { useToast } from "./Toast";
 
-export function ReviewForm({ weekStart, title, entry, idPrefix = "rv" }: { weekStart: string; title: string; entry: WeeklyEntry | undefined; idPrefix?: string }) {
+export function ReviewForm({ weekStart, title, entry, idPrefix = "rv" }: { weekStart: string; title: string; entry: WeeklyReview | undefined; idPrefix?: string }) {
   const toast = useToast();
   const [state, action, pending] = useActionState<ActionResult | null, FormData>(saveReview, null);
 

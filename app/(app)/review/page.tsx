@@ -4,11 +4,11 @@ import { SetupBanner } from "@/components/SetupBanner";
 import { WeekNav } from "@/components/WeekNav";
 import { PERIOD_START, PERIOD_WEEKS } from "@/lib/config";
 import { loadAppData } from "@/lib/data";
-import { valueOf } from "@/lib/entries";
-import { fmt, num } from "@/lib/kpi";
+import { fmt, num, showsOnWeek } from "@/lib/metrics";
+import { loggedIn, weekScore, weekStatus } from "@/lib/score";
 import { getPeriodState } from "@/lib/stats";
 import { resolveWeekParam } from "@/lib/weekParam";
-import { formatWeekRange, weekNumber } from "@/lib/weeks";
+import { addDays, formatWeekRange, weekNumber } from "@/lib/weeks";
 
 export const metadata: Metadata = { title: "Sunday review · Weekly KPIs" };
 
@@ -16,10 +16,12 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
   const [{ week: raw }, data] = await Promise.all([searchParams, loadAppData()]);
   const period = getPeriodState();
   const { week, prevWeek, nextWeek } = resolveWeekParam(raw, period.currentWeekStart);
-  const entry = data.entries.find((e) => e.week_start === week);
+  const review = data.reviews.find((item) => item.week_start === week);
   const n = weekNumber(week, PERIOD_START);
   const inPeriod = n >= 1 && n <= PERIOD_WEEKS;
   const title = inPeriod ? `Week ${n} reflection` : "Reflection";
+  const metrics = data.metrics.filter(showsOnWeek);
+  const inProgress = week === period.currentWeekStart;
 
   return (
     <main className="view is-active">
@@ -30,7 +32,7 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
           <p>10–15 minutes. Look at the numbers, then answer the four questions.</p>
           <WeekNav
             basePath="/review"
-            label={`${inPeriod ? `Week ${n}` : "Outside the period"}${week === period.currentWeekStart ? " · This week" : ""}`}
+            label={`${inPeriod ? `Week ${n}` : "Outside the period"}${inProgress ? " · This week" : ""}`}
             sublabel={formatWeekRange(week)}
             prevWeek={prevWeek}
             nextWeek={nextWeek}
@@ -40,21 +42,21 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
 
       <section className="section">
         <div className="mini-kpis" style={{ marginBottom: 14 }}>
-          {data.kpis.map((k) => {
-            const v = valueOf(entry, k.slug);
-            const cls = v >= k.weeklyTarget ? "is-met" : week === period.currentWeekStart ? "is-open" : v >= k.weeklyTarget * 0.8 ? "is-partial" : "is-miss";
+          {metrics.map((metric) => {
+            const score = weekScore(metric, data.facts, week);
+            const cls = weekStatus(metric, score.value, score.target, inProgress, loggedIn(data.facts, metric.id, week, addDays(week, 7)));
             return (
-              <div key={k.slug} className={`mini-kpi ${cls}`}>
-                <div className="name">{k.shortName}</div>
+              <div key={metric.id} className={`mini-kpi ${cls}`}>
+                <div className="name">{metric.name}</div>
                 <div className="val">
-                  {fmt(v, k.decimals)} / {num(k.weeklyTarget)}
-                  {k.suffix}
+                  {fmt(score.value, metric.decimals)} / {num(score.target)}
+                  {metric.suffix}
                 </div>
               </div>
             );
           })}
         </div>
-        <ReviewForm key={week} weekStart={week} title={title} entry={entry} idPrefix="review" />
+        <ReviewForm key={week} weekStart={week} title={title} entry={review} idPrefix="review" />
       </section>
     </main>
   );

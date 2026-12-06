@@ -42,13 +42,13 @@ flowchart LR
   subgraph Vercel["Vercel (Next.js 16)"]
     PX["proxy.ts<br/>updateSession()"]
     RSC["Server Components<br/>/, /log, /review, /history"]
-    SA["Server Actions<br/>logKpi, saveWeek, saveReview,<br/>signIn, signOut"]
+    SA["Server Actions<br/>logMetric, saveWeek, saveReview,<br/>signIn, signOut"]
   end
 
   subgraph Supabase
     AUTH["Supabase Auth<br/>(email + password)"]
-    DB[("Postgres + RLS<br/>kpis, weekly_entries, daily_logs")]
-    RPC["log_kpi() function<br/>(security invoker)"]
+    DB[("Postgres + RLS<br/>metrics, metric_facts, weekly_reviews")]
+    RPC["set_week_totals()<br/>(security invoker)"]
   end
 
   UI -- "every request" --> PX
@@ -58,8 +58,8 @@ flowchart LR
   RSC -- "loadAppData(): select own rows" --> DB
   UI -- "form submit / +1 tap" --> SA
   SA -- "signInWithPassword(OWNER_EMAIL, password)" --> AUTH
-  SA -- "upsert weekly_entries" --> DB
-  SA -- "rpc('log_kpi')" --> RPC
+  SA -- "insert metric_facts / upsert weekly_reviews" --> DB
+  SA -- "rpc('set_week_totals')" --> RPC
   RPC --> DB
   SA -- "revalidatePath('/')" --> RSC
   SW -. "caches /_next/static, /icons, /fonts only" .- UI
@@ -70,8 +70,8 @@ flowchart LR
 - **Password-only login.** The account email lives in `NEXT_PUBLIC_OWNER_EMAIL`. The `signIn` server action calls `signInWithPassword` with that email and the typed password, so the user types only a password. Supabase still verifies it, and RLS still applies. Use a new password just for this app.
 - **`proxy.ts`, not `middleware.ts`.** Next.js 16 renamed the middleware convention to `proxy`. It refreshes the Supabase session on every request, redirects signed-out visitors to `/login?next=…`, and sends signed-in visitors away from `/login`. The PWA files (manifest, `sw.js`, icons, fonts, `offline.html`) are excluded so they load before sign-in.
 - **Time zone env (`NEXT_PUBLIC_TIME_ZONE`).** Vercel runs in UTC, so "which week is today" would otherwise roll over on Saturday evening in Chicago. Dates are handled as plain `YYYY-MM-DD` days at UTC midnight, so daylight-saving changes don't shift them. Weeks start on Sunday.
-- **Why a `log_kpi()` RPC for the +1 buttons.** One database call creates the week row if needed and adds the amount atomically, so double-taps or two devices can't overwrite each other the way read-then-write would. It never goes below 0 and records every tap in `daily_logs`. It runs as the caller (`security invoker`), so RLS still applies, and only signed-in users can execute it.
-- **Defaults when not seeded.** If the `kpis` table is empty, the app uses built-in defaults (7 / 3 / 5) and shows a banner, so it never breaks.
+- **Why facts instead of a weekly total.** Each + tap inserts one row dated today, so two phones cannot overwrite each other. Week, month, quarter, and year totals are sums of those dates. `set_week_totals()` writes one adjustment when you type an exact week total. It runs as the caller (`security invoker`), so RLS still applies.
+- **Defaults when not seeded.** If the `metrics` table is empty, the app uses built-in defaults (7 / 3 / 5) and shows a banner, so it never breaks.
 - **Configurable period.** `NEXT_PUBLIC_PERIOD_START` (default `2026-11-08`) is snapped to a Sunday. The 12- and 16-week targets come from the weekly targets.
 
 ### Environment variables
@@ -127,7 +127,8 @@ Do these in order. It takes about 15 minutes.
 
 1. Open **SQL Editor** → **New query**.
 2. Paste the whole of [`supabase/migrations/0001_init.sql`](supabase/migrations/0001_init.sql) and click **Run**.
-3. You should see "Success. No rows returned." This creates the `kpis`, `weekly_entries`, and `daily_logs` tables, turns on Row Level Security with "only my own rows" policies, and adds the `log_kpi()` function the +1 buttons use. Running it again is harmless.
+3. You should see "Success. No rows returned." This creates the original tables. Running it again is harmless.
+4. Open a new query, paste the whole of [`supabase/migrations/0002_metrics.sql`](supabase/migrations/0002_metrics.sql), and click **Run**. This creates `metrics`, `metric_facts`, and `weekly_reviews`, copies any existing KPI rows into them, and adds `set_week_totals()`. Running it again is harmless.
 
 ### 3. Lock down sign-ups
 
@@ -149,9 +150,11 @@ In **Authentication**:
 1. Open [`supabase/seed.sql`](supabase/seed.sql) and do **one** of these:
    - replace `00000000-0000-0000-0000-000000000000` with your **User UID**, **or**
    - replace `you@example.com` with the email from step 4.
-2. Paste it into a new **SQL Editor** query and **Run**. You should see `Seeded KPIs for user …` under *Messages*.
+2. Paste it into a new **SQL Editor** query and **Run**. You should see `Seeded metrics for user …` under *Messages*. If 0002 already copied your KPIs, this adds nothing and leaves those rows as they are.
 
-The script can be re-run. To change a weekly target later, edit the row in **Table Editor → kpis**. The 12/16-week targets and the 80% marks are calculated from the weekly target, rounded up.
+The script can be re-run. It will not overwrite a metric you already renamed or retargeted. To change a target later, edit the row in **Table Editor → metrics**. The 12-week and 16-week marks for a weekly habit are calculated from `target`, rounded up.
+
+To add a monthly, quarterly, or yearly metric, insert a row in **metrics**. `home_cadence` is `week`, `month`, `quarter`, or `year`. `target` is the number for one of those periods. Set `weekly_pace` to true when that number should also show a day-weighted share on the weekly screen. `aggregation` is `sum` (add logs) or `latest` (a reading such as weight). `direction` is `at_least` or `at_most`.
 
 > If you skip seeding, the app still works using the default targets and shows a reminder banner.
 
@@ -212,11 +215,12 @@ It opens full screen with its own icon. Your session is remembered, so you won't
 - **Auth.** The login form sends `NEXT_PUBLIC_OWNER_EMAIL` plus the password you type to Supabase Auth. Session cookies are handled by `@supabase/ssr`. `proxy.ts` (Next.js 16's new name for `middleware.ts`) refreshes the session on every request and redirects anyone signed out to `/login`.
 - **Security.** Every table has RLS policies `user_id = auth.uid()` for select, insert, update, and delete. Signed-out (`anon`) requests have no table access at all. Even with your URL and anon key, nobody can read or write your rows without your password.
 - **Data model.**
-  - `kpis`: slug, name, unit, `weekly_target`, `log_step` (how much one tap adds), color, and sort order.
-  - `weekly_entries`: one row per `(user_id, week_start)`, where `week_start` must be a Sunday. It holds `leetcode`, `workout_hours`, `english_sessions`, the four review answers (`reflect_targets`, `reflect_consistency`, `reflect_progress`, `adjustment`), and `reviewed_at`.
-  - `daily_logs`: an audit trail of every quick-log tap (KPI, amount, time).
-- **Quick log.** The +1 buttons call the `log_kpi()` Postgres function, which adds to this week's total atomically and records the tap in `daily_logs`.
-- **Streak.** Consecutive weeks, counting back from now, where every KPI hit at least 80% of its weekly target. The current week adds to the streak once it qualifies, but an unfinished week never breaks it.
+  - `metrics`: name, unit, `home_cadence` (`week`, `month`, `quarter`, or `year`), `target` for one of those periods, `weekly_pace`, `aggregation` (`sum` or `latest`), `direction` (`at_least` or `at_most`), and `step`.
+  - `metric_facts`: one row per log (`metric_id`, `occurred_on`, `amount`). Week, month, quarter, and year scores are computed from these dates. They are not stored.
+  - `weekly_reviews`: the four Sunday answers for one week.
+- **Quick log.** The + button inserts one fact dated today. Setting a week's total calls `set_week_totals()`, which inserts a single adjustment so the week's sum matches.
+- **AI read API.** `GET /api/metrics` returns every metric, the logs, a total for the requested dates, and the Sunday reviews. Send `Authorization: Bearer <METRICS_API_KEY>`. Add `?from=YYYY-MM-DD&to=YYYY-MM-DD` for an inclusive range, or omit both for everything. The route reads with the server-only service role key and checks the bearer key first. Restart the server after changing either env var.
+- **Streak.** Consecutive weeks, counting back from now, where every weekly habit hit at least 80% of its target. The current week adds to the streak once it qualifies, but an unfinished week never breaks it. Monthly, quarterly, and yearly metrics do not affect the streak.
 - **PWA.** `app/manifest.ts` serves the web app manifest, and `public/sw.js` is a small service worker. It caches icons, fonts, and build assets, always fetches pages live, and shows `offline.html` when there's no connection. Supabase data is never cached. Icons are made by `scripts/generate-icons.mjs` from `scripts/icon.svg`.
 
 ## Project layout

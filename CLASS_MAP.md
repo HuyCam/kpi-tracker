@@ -2,6 +2,8 @@
 
 This is a file-by-file map of the Weekly KPIs codebase. It covers what each module is for, what it exports, its inputs, what it imports, and who uses it. It also covers the database schema and the core types. For the project overview and setup, see [README.md](README.md).
 
+The live schema is `supabase/migrations/0002_metrics.sql`: `metrics` (definition and home cadence), `metric_facts` (one dated log), and `weekly_reviews` (Sunday notes). Scores are computed from fact dates. Sections below that still name `kpis`, `weekly_entries`, or `log_kpi()` describe the previous layout.
+
 **Legend:** **RSC** = React Server Component (renders on the server). **Client** = has `"use client"`. **Server Action** = file has `"use server"`. **Shared** = no directive, so it renders on the server when imported by a server file. `@/` is the project root (see `tsconfig.json` paths).
 
 ---

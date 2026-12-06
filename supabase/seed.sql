@@ -1,12 +1,14 @@
--- Seed your three KPIs. Run AFTER 0001_init.sql and AFTER creating your user in
--- Supabase > Authentication > Users.
+-- Seed the three weekly habits. Run AFTER supabase/migrations/0002_metrics.sql
+-- and AFTER creating your user in Supabase > Authentication > Users.
+--
+-- If a metric with the same name already exists (including rows copied by
+-- 0002), it is left alone. Re-running will not reset a target you changed.
 --
 -- How to use (pick ONE):
 --   A) Paste your user's UID (Authentication > Users > click the user > "User UID")
 --      into owner_id below, replacing the zeros.
 --   B) Or leave the zeros and put your login email in owner_email; the script
 --      looks the id up for you.
--- Safe to run more than once: it updates the existing rows instead of duplicating.
 
 do $$
 declare
@@ -21,19 +23,20 @@ begin
     raise exception 'User not found. Create the user in Authentication > Users first, then set owner_id or owner_email in this script.';
   end if;
 
-  insert into public.kpis (user_id, slug, name, unit, weekly_target, log_step, color, sort_order)
-  values
-    (owner_id, 'leetcode', 'LeetCode',         'problems', 7, 1,   '#5b5ce6', 1),
-    (owner_id, 'workout',  'Workout',          'hours',    3, 0.5, '#0e9f6e', 2),
-    (owner_id, 'english',  'English speaking', 'sessions', 5, 1,   '#d97706', 3)
-  on conflict (user_id, slug) do update
-    set name          = excluded.name,
-        unit          = excluded.unit,
-        weekly_target = excluded.weekly_target,
-        log_step      = excluded.log_step,
-        color         = excluded.color,
-        sort_order    = excluded.sort_order;
+  -- name, unit, target, step, sort_order
+  insert into public.metrics (user_id, name, unit, aggregation, direction, home_cadence, target, weekly_pace, step, sort_order)
+  select owner_id, v.name, v.unit, 'sum', 'at_least', 'week', v.target, true, v.step, v.sort_order
+  from (
+    values
+      ('LeetCode',         'problems', 7::numeric, 1::numeric,   1),
+      ('Workout',          'hours',    3::numeric, 0.5::numeric, 2),
+      ('English speaking', 'sessions', 5::numeric, 1::numeric,   3)
+  ) as v(name, unit, target, step, sort_order)
+  where not exists (
+    select 1 from public.metrics m
+    where m.user_id = owner_id and m.name = v.name
+  );
 
-  raise notice 'Seeded KPIs for user %', owner_id;
+  raise notice 'Seeded metrics for user %', owner_id;
 end;
 $$;

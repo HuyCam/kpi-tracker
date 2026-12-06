@@ -1,7 +1,7 @@
 import { BENCHMARK, MILESTONE_WEEKS, PERIOD_START, PERIOD_WEEKS, TIME_ZONE } from "./config";
-import { meetsAll, valueOf, type WeeklyEntry } from "./entries";
-import type { Kpi, KpiSlug } from "./kpi";
-import { addWeeks, todayInTimeZone, weekNumber, weekStartOf } from "./weeks";
+import type { Metric } from "./metrics";
+import { aggregate, loggedIn, meets, weekScore, type MetricFact } from "./score";
+import { addDays, addWeeks, todayInTimeZone, weekNumber, weekStartOf } from "./weeks";
 
 export type PeriodState = {
   periodStart: string;
@@ -42,30 +42,31 @@ export function periodWeekStarts(): string[] {
   return Array.from({ length: PERIOD_WEEKS }, (_, i) => addWeeks(PERIOD_START, i));
 }
 
-export function indexEntries(entries: WeeklyEntry[]): Map<string, WeeklyEntry> {
-  return new Map(entries.map((e) => [e.week_start, e]));
+/** Sum (or latest reading) across the 16-week plan. Weekly habits use this for the plan bars. */
+export function planTotal(metric: Metric, facts: MetricFact[]): number {
+  return aggregate(metric, facts, PERIOD_START, addWeeks(PERIOD_START, PERIOD_WEEKS));
 }
 
-export function periodTotal(entries: Map<string, WeeklyEntry>, slug: KpiSlug, upToWeek = PERIOD_WEEKS): number {
-  let total = 0;
-  periodWeekStarts()
-    .slice(0, upToWeek)
-    .forEach((ws) => {
-      total += valueOf(entries.get(ws), slug);
+/** Consecutive weeks, ending now, where every weekly habit reached at least 80% of its target.
+ *  The current week counts once it qualifies. An unfinished week never breaks the streak. */
+export function computeStreak(metrics: Metric[], facts: MetricFact[], currentWeekStart: string): number {
+  const habits = metrics.filter((metric) => metric.homeCadence === "week");
+  if (habits.length === 0) return 0;
+
+  const qualifies = (weekStart: string) => {
+    const end = addDays(weekStart, 7);
+    return habits.every((metric) => {
+      const score = weekScore(metric, facts, weekStart);
+      return meets(metric, score.value, score.target, BENCHMARK, loggedIn(facts, metric.id, weekStart, end));
     });
-  return Math.round(total * 10) / 10;
-}
+  };
 
-/** Consecutive weeks (ending now) where every KPI reached >= 80% of its weekly target.
- *  The current week only counts once it qualifies; an unfinished week never breaks the streak. */
-export function computeStreak(entries: Map<string, WeeklyEntry>, kpis: Kpi[], currentWeekStart: string): number {
   let streak = 0;
   let cursor = currentWeekStart;
-  if (meetsAll(entries.get(cursor), kpis, BENCHMARK)) streak += 1;
+  if (qualifies(cursor)) streak += 1;
   cursor = addWeeks(cursor, -1);
-  // Walk back through prior weeks (bounded so a bad date can't loop forever).
   for (let i = 0; i < 520; i++) {
-    if (!meetsAll(entries.get(cursor), kpis, BENCHMARK)) break;
+    if (!qualifies(cursor)) break;
     streak += 1;
     cursor = addWeeks(cursor, -1);
   }

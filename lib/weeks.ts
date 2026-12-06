@@ -74,6 +74,42 @@ export function formatWeekRangeShort(weekStart: string): string {
   return formatWeekRange(weekStart).replace(/, \d{4}/g, "");
 }
 
+export type Cadence = "week" | "month" | "quarter" | "year";
+
+export function isCadence(value: unknown): value is Cadence {
+  return value === "week" || value === "month" || value === "quarter" || value === "year";
+}
+
+/** First day of the home period that contains `iso`. */
+export function cadenceStart(cadence: Cadence, iso: string): string {
+  const d = parseISO(iso);
+  if (cadence === "week") return weekStartOf(iso);
+  if (cadence === "month") return toISO(new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)));
+  if (cadence === "quarter") {
+    const month = Math.floor(d.getUTCMonth() / 3) * 3;
+    return toISO(new Date(Date.UTC(d.getUTCFullYear(), month, 1)));
+  }
+  return toISO(new Date(Date.UTC(d.getUTCFullYear(), 0, 1)));
+}
+
+/** Exclusive end of a home period. `start` must be that period's first day. */
+export function cadenceEnd(cadence: Cadence, start: string): string {
+  const d = parseISO(start);
+  if (cadence === "week") return addDays(start, 7);
+  if (cadence === "month") return toISO(new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1)));
+  if (cadence === "quarter") return toISO(new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 3, 1)));
+  return toISO(new Date(Date.UTC(d.getUTCFullYear() + 1, 0, 1)));
+}
+
+/** "December 2026", "Q4 2026", "2026", or a week range. */
+export function formatHomePeriod(cadence: Cadence, start: string): string {
+  const d = parseISO(start);
+  if (cadence === "month") return `${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+  if (cadence === "quarter") return `Q${Math.floor(d.getUTCMonth() / 3) + 1} ${d.getUTCFullYear()}`;
+  if (cadence === "year") return String(d.getUTCFullYear());
+  return formatWeekRange(start);
+}
+
 /** "Nov 2026 – Feb 2027" for the whole period. */
 export function formatPeriod(periodStart: string, weeks: number): string {
   const a = parseISO(periodStart);

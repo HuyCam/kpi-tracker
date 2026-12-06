@@ -1,13 +1,13 @@
 "use client";
 
 import { useOptimistic, useTransition } from "react";
-import { logKpi } from "@/app/actions";
-import { fmt, num, type Kpi, type KpiSlug } from "@/lib/kpi";
+import { logMetric } from "@/app/actions";
+import { fmt, metricStyle, num, type Metric } from "@/lib/metrics";
 import { useToast } from "./Toast";
 
 const CIRC = 2 * Math.PI * 58;
 
-type Values = Record<KpiSlug, number>;
+type Score = { value: number; target: number };
 
 function Ring({ progress }: { progress: number }) {
   const p = Math.max(0, Math.min(progress, 1));
@@ -25,63 +25,76 @@ function Ring({ progress }: { progress: number }) {
   );
 }
 
-function subLabel(k: Kpi) {
-  if (k.slug === "english") return `${num(k.weeklyTarget)} speaking sessions`;
-  return `${num(k.weeklyTarget)} ${k.unit} / week`;
+function subLabel(metric: Metric, target: number) {
+  if (metric.homeCadence === "week") return `${num(metric.target)} ${metric.unit} / week`;
+  const horizon = metric.homeCadence === "month" ? "month" : metric.homeCadence === "quarter" ? "quarter" : "year";
+  return `${num(target)} ${metric.unit} this week · ${num(metric.target)} / ${horizon}`;
 }
 
-export function ThisWeek({ kpis, weekStart, values }: { kpis: Kpi[]; weekStart: string; values: Values }) {
+export function ThisWeek({ metrics, scores }: { metrics: Metric[]; scores: Record<string, Score> }) {
   const toast = useToast();
   const [pending, startTransition] = useTransition();
-  const [optimistic, addOptimistic] = useOptimistic(values, (state: Values, update: { slug: KpiSlug; amount: number }) => ({
-    ...state,
-    [update.slug]: Math.max(0, Math.round((state[update.slug] + update.amount) * 100) / 100),
-  }));
+  const [optimistic, addOptimistic] = useOptimistic(scores, (state: Record<string, Score>, update: { id: string; amount: number }) => {
+    const current = state[update.id] ?? { value: 0, target: 0 };
+    return {
+      ...state,
+      [update.id]: {
+        ...current,
+        value: Math.max(0, Math.round((current.value + update.amount) * 100) / 100),
+      },
+    };
+  });
 
-  const log = (k: Kpi) => {
+  const log = (metric: Metric) => {
     startTransition(async () => {
-      addOptimistic({ slug: k.slug, amount: k.step });
-      const res = await logKpi(k.slug, weekStart, k.step);
+      addOptimistic({ id: metric.id, amount: metric.step });
+      const res = await logMetric(metric.id, metric.step);
       if (!res.ok) toast(res.error);
-      else toast(`Logged +${num(k.step)}${k.suffix} ${k.shortName}`);
+      else toast(`Logged +${num(metric.step)}${metric.suffix} ${metric.name}`);
     });
   };
 
+  if (metrics.length === 0) {
+    return <div className="card empty-state">No weekly metrics yet. A metric shows here when its home cadence is the week, or when weekly pace is on.</div>;
+  }
+
   return (
     <div className="kpi-week">
-      {kpis.map((k) => {
-        const current = optimistic[k.slug];
-        const progress = k.weeklyTarget ? current / k.weeklyTarget : 0;
+      {metrics.map((metric) => {
+        const score = optimistic[metric.id] ?? { value: 0, target: metric.target };
+        const progress = score.target ? score.value / score.target : 0;
         const pct = Math.round(progress * 100);
         return (
-          <article key={k.slug} className="card kpi-card" data-kpi={k.slug}>
+          <article key={metric.id} className="card kpi-card" style={metricStyle(metric)}>
             <div className="ring-wrap">
               <Ring progress={progress} />
               <div className="ring-label">
-                <span className="num">{fmt(current, k.decimals)}</span>
+                <span className="num">{fmt(score.value, metric.decimals)}</span>
                 <span className="den">
-                  of {num(k.weeklyTarget)}
-                  {k.suffix}
+                  of {num(score.target)}
+                  {metric.suffix}
                 </span>
               </div>
             </div>
             <div className="kpi-info">
               <div className="kpi-name">
-                <span className={`dot dot-${k.token}`} /> {k.shortName}
+                <span className="dot" /> {metric.name}
               </div>
-              <div className="kpi-sub">{subLabel(k)}</div>
+              <div className="kpi-sub">{subLabel(metric, score.target)}</div>
               <div className="kpi-pct">{Math.min(pct, 999)}%</div>
             </div>
-            <button
-              className="log-btn"
-              type="button"
-              onClick={() => log(k)}
-              aria-label={`Log ${num(k.step)} ${k.unit === "hours" ? "hours of workout" : k.unit.replace(/s$/, "")} for ${k.shortName}`}
-              aria-busy={pending || undefined}
-            >
-              + {num(k.step)}
-              {k.suffix}
-            </button>
+            {metric.aggregation === "sum" ? (
+              <button
+                className="log-btn"
+                type="button"
+                onClick={() => log(metric)}
+                aria-label={`Log ${num(metric.step)} ${metric.unit} for ${metric.name}`}
+                aria-busy={pending || undefined}
+              >
+                + {num(metric.step)}
+                {metric.suffix}
+              </button>
+            ) : null}
           </article>
         );
       })}

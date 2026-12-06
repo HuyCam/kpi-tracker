@@ -34,6 +34,18 @@ export const NAV_ITEMS: NavItem[] = [
     ),
   },
   {
+    href: "/metrics",
+    label: "Metrics",
+    icon: (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+        <path d="M4 7h16M4 12h16M4 17h16" />
+        <circle cx="8" cy="7" r="2" fill="var(--bg-elevated)" />
+        <circle cx="15" cy="12" r="2" fill="var(--bg-elevated)" />
+        <circle cx="10" cy="17" r="2" fill="var(--bg-elevated)" />
+      </svg>
+    ),
+  },
+  {
     href: "/history",
     label: "History",
     icon: (
